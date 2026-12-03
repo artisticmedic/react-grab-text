@@ -1329,14 +1329,14 @@ var readReference = (content) => {
 };
 var firstLine = (text) => text.split("\n").map((line) => line.trim()).find((line) => line && !/^`{3,}$/.test(line)) ?? "";
 var summarizeDeckItem = (content) => {
-  const reference = readReference(content);
+  const { comment, body } = formatDeckItemPreview(content);
+  const reference = readReference(body);
   const location = { element: reference.element, component: reference.component };
   const before = readTextBlock(content, "BEFORE");
   const after = readTextBlock(content, "AFTER");
   if (before !== null && after !== null) {
     return { kind: "text", parts: diffWords(before, after), ...location };
   }
-  const { comment, body } = formatDeckItemPreview(content);
   if (comment) {
     return { kind: "comment", parts: [{ kind: "same", text: comment }], ...location };
   }
@@ -1705,6 +1705,9 @@ var stopHostHandlers = (element) => {
   element.addEventListener("mousedown", (event) => event.stopPropagation());
   element.addEventListener("pointerdown", (event) => event.stopPropagation());
 };
+var keepEditorFocus = (button) => {
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+};
 var createItemRow = (item, handlers, editHandlers) => {
   let content = item.content;
   let field = null;
@@ -1724,8 +1727,10 @@ var createItemRow = (item, handlers, editHandlers) => {
   const deleteButton = createButton("delete-item", "Remove from deck");
   deleteButton.append(createCrossIcon());
   deleteButton.setAttribute(ITEM_ID_ATTR, item.id);
+  keepEditorFocus(deleteButton);
   deleteButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    collapse();
     handlers.onRemoveItem(item.id);
   });
   const collapse = () => {
@@ -1800,7 +1805,8 @@ var createItemRow = (item, handlers, editHandlers) => {
     },
     setContent,
     field: () => field,
-    close
+    close,
+    commit: collapse
   };
 };
 var createHoverHighlight = (list) => {
@@ -1913,14 +1919,22 @@ var createDeckPanelView = () => {
       renderHeader();
     }
   };
-  backButton.addEventListener("mousedown", (event) => event.preventDefault());
+  const editingItem = () => {
+    const id = editingRow?.getAttribute(ITEM_ID_ATTR);
+    return id ? rowsById.get(id) : void 0;
+  };
+  keepEditorFocus(backButton);
+  keepEditorFocus(modeButton);
+  keepEditorFocus(copyButton);
   backButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    const id = editingRow?.getAttribute(ITEM_ID_ATTR);
-    if (id) rowsById.get(id)?.close();
+    editingItem()?.close();
   });
   modeButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    const item = editingItem();
+    item?.commit();
+    if (item) modeButton.focus({ preventScroll: true });
     footerHandlers?.onToggleMode();
   });
   clearButton.addEventListener("click", (event) => {
@@ -1929,6 +1943,7 @@ var createDeckPanelView = () => {
   });
   copyButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    editingItem()?.commit();
     footerHandlers?.onCopyAll();
   });
   const setBatchActive = (active) => {
@@ -2271,6 +2286,11 @@ var createDeckUi = (onCopyAll) => {
   };
   window.addEventListener("resize", onViewportChange);
   window.addEventListener("scroll", onViewportChange, true);
+  const panelResize = new ResizeObserver(() => {
+    const edge = getToolbarEdge(panelToggle);
+    if (panelOpen && (edge === "left" || edge === "right")) positionPanel();
+  });
+  panelResize.observe(panel);
   let lastPanelEdge = null;
   let failedAttachAttempts = 0;
   const attach = () => {
@@ -2325,6 +2345,7 @@ var createDeckUi = (onCopyAll) => {
       layout.destroy();
       window.removeEventListener("resize", onViewportChange);
       window.removeEventListener("scroll", onViewportChange, true);
+      panelResize.disconnect();
       window.removeEventListener("pointerdown", onPointerDownOutsidePanel, true);
       if (flashTimer !== void 0) window.clearTimeout(flashTimer);
       window.clearTimeout(unmountTimer);

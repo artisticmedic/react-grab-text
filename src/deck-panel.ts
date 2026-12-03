@@ -394,7 +394,15 @@ interface ItemRow {
   setContent: (content: string) => void;
   field: () => HTMLTextAreaElement | null;
   close: () => void;
+  commit: () => void;
 }
+
+// Blurring an open editor brings the hidden rows back, which can move a button
+// between its mousedown and mouseup and lose the click. Buttons that can be
+// pressed mid-edit keep focus in the editor and save the edit themselves.
+const keepEditorFocus = (button: HTMLElement): void => {
+  button.addEventListener("mousedown", (event) => event.preventDefault());
+};
 
 interface EditHandlers {
   onEditStart: (row: HTMLElement) => void;
@@ -431,8 +439,10 @@ const createItemRow = (
   const deleteButton = createButton("delete-item", "Remove from deck");
   deleteButton.append(createCrossIcon());
   deleteButton.setAttribute(ITEM_ID_ATTR, item.id);
+  keepEditorFocus(deleteButton);
   deleteButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    collapse();
     handlers.onRemoveItem(item.id);
   });
 
@@ -517,6 +527,7 @@ const createItemRow = (
     setContent,
     field: () => field,
     close,
+    commit: collapse,
   };
 };
 
@@ -663,16 +674,23 @@ export const createDeckPanelView = (): DeckPanelView => {
     },
   };
 
-  // Keep focus in the editor until the click lands, so the press itself does
-  // not close it through blur.
-  backButton.addEventListener("mousedown", (event) => event.preventDefault());
+  const editingItem = (): ItemRow | undefined => {
+    const id = editingRow?.getAttribute(ITEM_ID_ATTR);
+    return id ? rowsById.get(id) : undefined;
+  };
+
+  keepEditorFocus(backButton);
+  keepEditorFocus(modeButton);
+  keepEditorFocus(copyButton);
   backButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    const id = editingRow?.getAttribute(ITEM_ID_ATTR);
-    if (id) rowsById.get(id)?.close();
+    editingItem()?.close();
   });
   modeButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    const item = editingItem();
+    item?.commit();
+    if (item) modeButton.focus({ preventScroll: true });
     footerHandlers?.onToggleMode();
   });
   clearButton.addEventListener("click", (event) => {
@@ -681,6 +699,7 @@ export const createDeckPanelView = (): DeckPanelView => {
   });
   copyButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    editingItem()?.commit();
     footerHandlers?.onCopyAll();
   });
 

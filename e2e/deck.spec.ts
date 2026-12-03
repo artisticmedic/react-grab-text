@@ -1,4 +1,4 @@
-import { REACT_GRAB_ATTRIBUTE, expect, test, type DemoPageObject } from "./fixtures.js";
+import { REACT_GRAB_ATTRIBUTE, TOOLBAR_STORAGE_KEY, expect, test, type DemoPageObject } from "./fixtures.js";
 
 const HEADLINE = '[data-testid="headline"]';
 const TAGLINE = '[data-testid="tagline"]';
@@ -342,4 +342,99 @@ test.describe("deck", () => {
     await demo.page.locator(HEADLINE).click({ force: true });
     await expect(demo.page.locator(PANEL)).toBeHidden();
   });
+
+  // With the toolbar on top the panel grows downward, so the rows an open item
+  // hides come back between a footer button's mousedown and its mouseup.
+  test("footer buttons act on the first click while an item is open", async ({ demo }) => {
+    await seedDeck(demo, ["Review item 1", "Review item 2", "Review item 3", "Review item 4"], {
+      edge: "top",
+    });
+
+    await clickPanelToggle(demo);
+    await demo.page.locator(PANEL_SUMMARY).nth(1).click();
+    await demo.page.locator(PANEL_PREVIEW).fill("Review item 2, edited");
+    const modeButton = demo.page.locator(PANEL_MODE_TOGGLE);
+    const wasBatch = await modeButton.getAttribute("aria-pressed");
+    await modeButton.click();
+    await expect(modeButton).toHaveAttribute("aria-pressed", wasBatch === "true" ? "false" : "true");
+    await expect(demo.page.locator(PANEL_PREVIEW)).toHaveCount(0);
+    await expect(demo.page.locator(PANEL_SUMMARY).nth(1)).toContainText("Review item 2, edited");
+
+    await demo.page.locator(PANEL_SUMMARY).nth(2).click();
+    await demo.page.locator(PANEL_ITEM).nth(2).locator(DELETE_ITEM).click();
+    await expectDeckCount(demo, "3");
+    await expect(demo.page.locator(PANEL_SUMMARY)).not.toContainText(["Review item 3"]);
+
+    await demo.page.locator(PANEL_SUMMARY).nth(0).click();
+    await demo.page.locator(PANEL_PREVIEW).fill("Review item 1, edited");
+    await demo.page.locator(PANEL_COPY_ALL).click();
+    await expect(demo.page.locator(PANEL)).toBeHidden();
+    const clipboard = await demo.readClipboard();
+    expect(clipboard).toContain("Review item 1, edited");
+    expect(clipboard).toContain("Review item 2, edited");
+    expect(clipboard).not.toContain("Review item 3");
+  });
+
+  // Placed while it showed one short row, the panel then grows when the long
+  // item opens. Nothing scrolls, so the scroll listener never re-places it.
+  test("a side-docked panel keeps its footer on screen when a long item opens", async ({
+    demo,
+  }) => {
+    const longItem = Array.from({ length: 24 }, (_, index) => `Line ${index + 1}`).join("\n");
+    await seedDeck(demo, [longItem], { edge: "right", ratio: 0.95 });
+    const viewport = demo.page.viewportSize()!;
+    // The toolbar settles onto its edge after load; place the panel after that.
+    await expect
+      .poll(async () => (await demo.page.locator(PANEL_TOGGLE).boundingBox())?.x ?? 0)
+      .toBeGreaterThan(viewport.width - 80);
+
+    await clickPanelToggle(demo);
+    await demo.page.locator(PANEL_SUMMARY).first().click();
+    await expect(demo.page.locator(PANEL_PREVIEW)).toBeFocused();
+
+    await expect
+      .poll(async () => {
+        const footer = await demo.page.locator(PANEL_COPY_ALL).boundingBox();
+        return footer ? footer.y + footer.height : Number.POSITIVE_INFINITY;
+      })
+      .toBeLessThanOrEqual(viewport.height);
+  });
+
+  test("a comment that names a tag keeps the grabbed element's tag", async ({ demo }) => {
+    await seedDeck(demo, [
+      'Use a <button> here\n```\n[<a href="/pricing">See pricing</a> in PricingLink (at src/pricing.tsx:12:5)]\n```',
+    ]);
+
+    await clickPanelToggle(demo);
+    await expect(demo.page.locator('[data-react-grab-deck-ui="panel-meta"]')).toHaveText(
+      "Comment · <a> · PricingLink",
+    );
+  });
 });
+
+// Seeds the deck and, optionally, the toolbar's dock before the page loads.
+// The fixture's init script resets the toolbar state on every load, so the
+// override is registered as a second init script that runs after it.
+const seedDeck = async (
+  demo: DemoPageObject,
+  contents: readonly string[],
+  toolbar?: { edge: "top" | "bottom" | "left" | "right"; ratio?: number },
+): Promise<void> => {
+  if (toolbar) {
+    await demo.page.addInitScript(
+      ({ storageKey, override }) => {
+        const state = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
+        localStorage.setItem(storageKey, JSON.stringify({ ...state, ...override }));
+      },
+      { storageKey: TOOLBAR_STORAGE_KEY, override: toolbar },
+    );
+  }
+  await demo.page.evaluate((items) => {
+    sessionStorage.setItem(
+      "react-grab-deck",
+      JSON.stringify(items.map((content, index) => ({ id: `seed-${index}`, content }))),
+    );
+  }, contents);
+  await demo.goto("/");
+  await expectDeckCount(demo, String(contents.length));
+};

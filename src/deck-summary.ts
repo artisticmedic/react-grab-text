@@ -191,7 +191,9 @@ const firstLine = (text: string): string =>
     .find((line) => line && !/^`{3,}$/.test(line)) ?? "";
 
 export const summarizeDeckItem = (content: string): DeckItemSummary => {
-  const reference = readReference(content);
+  const { comment, body } = formatDeckItemPreview(content);
+  // The comment is free text and can name a tag of its own.
+  const reference = readReference(body);
   const location = { element: reference.element, component: reference.component };
 
   const before = readTextBlock(content, "BEFORE");
@@ -200,7 +202,6 @@ export const summarizeDeckItem = (content: string): DeckItemSummary => {
     return { kind: "text", parts: diffWords(before, after), ...location };
   }
 
-  const { comment, body } = formatDeckItemPreview(content);
   if (comment) {
     return { kind: "comment", parts: [{ kind: "same", text: comment }], ...location };
   }

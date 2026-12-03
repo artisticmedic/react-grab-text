@@ -339,6 +339,15 @@ export const createDeckUi = (onCopyAll: () => Promise<boolean>): DeckUi => {
   window.addEventListener("resize", onViewportChange);
   window.addEventListener("scroll", onViewportChange, true);
 
+  // Docked on a side, the panel's top is clamped with the height it had when
+  // placed, so an item opening inside it can push the footer off screen.
+  // Placement on a side never changes the panel's size, so this cannot loop.
+  const panelResize = new ResizeObserver(() => {
+    const edge = getToolbarEdge(panelToggle);
+    if (panelOpen && (edge === "left" || edge === "right")) positionPanel();
+  });
+  panelResize.observe(panel);
+
   let lastPanelEdge: ReturnType<typeof getToolbarEdge> | null = null;
   let failedAttachAttempts = 0;
   const attach = (): void => {
@@ -409,6 +418,7 @@ export const createDeckUi = (onCopyAll: () => Promise<boolean>): DeckUi => {
       layout.destroy();
       window.removeEventListener("resize", onViewportChange);
       window.removeEventListener("scroll", onViewportChange, true);
+      panelResize.disconnect();
       window.removeEventListener("pointerdown", onPointerDownOutsidePanel, true);
       if (flashTimer !== undefined) window.clearTimeout(flashTimer);
       window.clearTimeout(unmountTimer);
