@@ -5,6 +5,7 @@ declare global {
   interface Window {
     __lastTextEdit?: EditResult | null;
     __textEditCount?: number;
+    __deckChanges?: string[][];
   }
 }
 

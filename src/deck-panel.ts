@@ -394,7 +394,17 @@ interface ItemRow {
   setContent: (content: string) => void;
   field: () => HTMLTextAreaElement | null;
   close: () => void;
+  commit: () => void;
 }
+
+// Blurring an open editor brings the hidden rows back, which can move a button
+// between its mousedown and mouseup and lose the click. Buttons that can be
+// pressed mid-edit keep focus in the editor and end the edit themselves.
+const keepEditorFocus = (button: HTMLElement, isEditing: () => boolean): void => {
+  button.addEventListener("mousedown", (event) => {
+    if (isEditing()) event.preventDefault();
+  });
+};
 
 interface EditHandlers {
   onEditStart: (row: HTMLElement) => void;
@@ -431,14 +441,16 @@ const createItemRow = (
   const deleteButton = createButton("delete-item", "Remove from deck");
   deleteButton.append(createCrossIcon());
   deleteButton.setAttribute(ITEM_ID_ATTR, item.id);
+  keepEditorFocus(deleteButton, () => field !== null);
   deleteButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    endEdit({ save: false });
     handlers.onRemoveItem(item.id);
   });
 
   // Removing a focused textarea fires blur, which calls back in here; clearing
   // the field first makes that call a no-op.
-  const collapse = (): void => {
+  const endEdit = ({ save }: { save: boolean }): void => {
     const editor = field;
     if (!editor) return;
     field = null;
@@ -448,6 +460,7 @@ const createItemRow = (
     summaryButton.setAttribute("aria-expanded", "false");
     row.removeAttribute("data-editing");
     editHandlers.onEditEnd(row);
+    if (!save) return;
     if (!next.trim()) {
       handlers.onRemoveItem(item.id);
       return;
@@ -456,6 +469,7 @@ const createItemRow = (
     renderSummary(summaryText, meta, content);
     handlers.onUpdateItem(item.id, next);
   };
+  const collapse = (): void => endEdit({ save: true });
 
   const close = (): void => {
     const editor = field;
@@ -517,6 +531,7 @@ const createItemRow = (
     setContent,
     field: () => field,
     close,
+    commit: collapse,
   };
 };
 
@@ -663,16 +678,24 @@ export const createDeckPanelView = (): DeckPanelView => {
     },
   };
 
-  // Keep focus in the editor until the click lands, so the press itself does
-  // not close it through blur.
-  backButton.addEventListener("mousedown", (event) => event.preventDefault());
+  const editingItem = (): ItemRow | undefined => {
+    const id = editingRow?.getAttribute(ITEM_ID_ATTR);
+    return id ? rowsById.get(id) : undefined;
+  };
+
+  const isEditing = (): boolean => editingRow !== null;
+  keepEditorFocus(backButton, isEditing);
+  keepEditorFocus(modeButton, isEditing);
+  keepEditorFocus(copyButton, isEditing);
   backButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    const id = editingRow?.getAttribute(ITEM_ID_ATTR);
-    if (id) rowsById.get(id)?.close();
+    editingItem()?.close();
   });
   modeButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    const item = editingItem();
+    item?.commit();
+    if (item) modeButton.focus({ preventScroll: true });
     footerHandlers?.onToggleMode();
   });
   clearButton.addEventListener("click", (event) => {
@@ -681,6 +704,7 @@ export const createDeckPanelView = (): DeckPanelView => {
   });
   copyButton.addEventListener("click", (event) => {
     event.stopPropagation();
+    editingItem()?.commit();
     footerHandlers?.onCopyAll();
   });
 
