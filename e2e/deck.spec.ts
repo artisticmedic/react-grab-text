@@ -410,6 +410,50 @@ test.describe("deck", () => {
       "Comment · <a> · PricingLink",
     );
   });
+
+  test("a text edit whose new text has a code fence keeps its element", async ({ demo }) => {
+    await enableBatchMode(demo);
+    await demo.startEditing(HEADLINE);
+    await demo.selectAllInEditor();
+    await demo.page.keyboard.type("Ship ``` copy");
+    await demo.page.keyboard.press("Enter");
+    await demo.waitForTextEdit();
+    await expectDeckCount(demo, "1");
+
+    await clickPanelToggle(demo);
+    await expect(demo.page.locator('[data-react-grab-deck-ui="panel-meta"]')).toContainText(
+      "Text edit · <h1>",
+    );
+  });
+
+  test("removing an open item discards its draft instead of saving it", async ({ demo }) => {
+    await seedDeck(demo, ["Review item 1", "Review item 2"]);
+    await demo.page.evaluate(() => {
+      window.__deckChanges = [];
+      window.addEventListener("react-grab-deck:change", (event) => {
+        const { items } = (event as CustomEvent<{ items: { content: string }[] }>).detail;
+        window.__deckChanges!.push(items.map((item) => item.content));
+      });
+    });
+
+    await clickPanelToggle(demo);
+    await demo.page.locator(PANEL_SUMMARY).nth(1).click();
+    await demo.page.locator(PANEL_PREVIEW).fill("Draft that is about to go");
+    await demo.page.locator(PANEL_ITEM).nth(1).locator(DELETE_ITEM).click();
+    await expectDeckCount(demo, "1");
+
+    const changes = await demo.page.evaluate(() => window.__deckChanges);
+    expect(changes).toEqual([["Review item 1"]]);
+  });
+
+  test("Batch takes focus on click when no item is open", async ({ demo }) => {
+    await seedDeck(demo, ["Review item 1"]);
+    await clickPanelToggle(demo);
+
+    const modeButton = demo.page.locator(PANEL_MODE_TOGGLE);
+    await modeButton.click();
+    await expect(modeButton).toBeFocused();
+  });
 });
 
 // Seeds the deck and, optionally, the toolbar's dock before the page loads.

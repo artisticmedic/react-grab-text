@@ -399,9 +399,11 @@ interface ItemRow {
 
 // Blurring an open editor brings the hidden rows back, which can move a button
 // between its mousedown and mouseup and lose the click. Buttons that can be
-// pressed mid-edit keep focus in the editor and save the edit themselves.
-const keepEditorFocus = (button: HTMLElement): void => {
-  button.addEventListener("mousedown", (event) => event.preventDefault());
+// pressed mid-edit keep focus in the editor and end the edit themselves.
+const keepEditorFocus = (button: HTMLElement, isEditing: () => boolean): void => {
+  button.addEventListener("mousedown", (event) => {
+    if (isEditing()) event.preventDefault();
+  });
 };
 
 interface EditHandlers {
@@ -439,16 +441,16 @@ const createItemRow = (
   const deleteButton = createButton("delete-item", "Remove from deck");
   deleteButton.append(createCrossIcon());
   deleteButton.setAttribute(ITEM_ID_ATTR, item.id);
-  keepEditorFocus(deleteButton);
+  keepEditorFocus(deleteButton, () => field !== null);
   deleteButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    collapse();
+    endEdit({ save: false });
     handlers.onRemoveItem(item.id);
   });
 
   // Removing a focused textarea fires blur, which calls back in here; clearing
   // the field first makes that call a no-op.
-  const collapse = (): void => {
+  const endEdit = ({ save }: { save: boolean }): void => {
     const editor = field;
     if (!editor) return;
     field = null;
@@ -458,6 +460,7 @@ const createItemRow = (
     summaryButton.setAttribute("aria-expanded", "false");
     row.removeAttribute("data-editing");
     editHandlers.onEditEnd(row);
+    if (!save) return;
     if (!next.trim()) {
       handlers.onRemoveItem(item.id);
       return;
@@ -466,6 +469,7 @@ const createItemRow = (
     renderSummary(summaryText, meta, content);
     handlers.onUpdateItem(item.id, next);
   };
+  const collapse = (): void => endEdit({ save: true });
 
   const close = (): void => {
     const editor = field;
@@ -679,9 +683,10 @@ export const createDeckPanelView = (): DeckPanelView => {
     return id ? rowsById.get(id) : undefined;
   };
 
-  keepEditorFocus(backButton);
-  keepEditorFocus(modeButton);
-  keepEditorFocus(copyButton);
+  const isEditing = (): boolean => editingRow !== null;
+  keepEditorFocus(backButton, isEditing);
+  keepEditorFocus(modeButton, isEditing);
+  keepEditorFocus(copyButton, isEditing);
   backButton.addEventListener("click", (event) => {
     event.stopPropagation();
     editingItem()?.close();

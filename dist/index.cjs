@@ -1376,14 +1376,15 @@ var readReference = (content) => {
 };
 var firstLine = (text) => text.split("\n").map((line) => line.trim()).find((line) => line && !/^`{3,}$/.test(line)) ?? "";
 var summarizeDeckItem = (content) => {
-  const { comment, body } = formatDeckItemPreview(content);
-  const reference = readReference(body);
-  const location = { element: reference.element, component: reference.component };
   const before = readTextBlock(content, "BEFORE");
   const after = readTextBlock(content, "AFTER");
   if (before !== null && after !== null) {
-    return { kind: "text", parts: diffWords(before, after), ...location };
+    const { element, component } = readReference(content);
+    return { kind: "text", parts: diffWords(before, after), element, component };
   }
+  const { comment, body } = formatDeckItemPreview(content);
+  const reference = readReference(body);
+  const location = { element: reference.element, component: reference.component };
   if (comment) {
     return { kind: "comment", parts: [{ kind: "same", text: comment }], ...location };
   }
@@ -1752,8 +1753,10 @@ var stopHostHandlers = (element) => {
   element.addEventListener("mousedown", (event) => event.stopPropagation());
   element.addEventListener("pointerdown", (event) => event.stopPropagation());
 };
-var keepEditorFocus = (button) => {
-  button.addEventListener("mousedown", (event) => event.preventDefault());
+var keepEditorFocus = (button, isEditing) => {
+  button.addEventListener("mousedown", (event) => {
+    if (isEditing()) event.preventDefault();
+  });
 };
 var createItemRow = (item, handlers, editHandlers) => {
   let content = item.content;
@@ -1774,13 +1777,13 @@ var createItemRow = (item, handlers, editHandlers) => {
   const deleteButton = createButton("delete-item", "Remove from deck");
   deleteButton.append(createCrossIcon());
   deleteButton.setAttribute(ITEM_ID_ATTR, item.id);
-  keepEditorFocus(deleteButton);
+  keepEditorFocus(deleteButton, () => field !== null);
   deleteButton.addEventListener("click", (event) => {
     event.stopPropagation();
-    collapse();
+    endEdit({ save: false });
     handlers.onRemoveItem(item.id);
   });
-  const collapse = () => {
+  const endEdit = ({ save }) => {
     const editor = field;
     if (!editor) return;
     field = null;
@@ -1790,6 +1793,7 @@ var createItemRow = (item, handlers, editHandlers) => {
     summaryButton.setAttribute("aria-expanded", "false");
     row.removeAttribute("data-editing");
     editHandlers.onEditEnd(row);
+    if (!save) return;
     if (!next.trim()) {
       handlers.onRemoveItem(item.id);
       return;
@@ -1798,6 +1802,7 @@ var createItemRow = (item, handlers, editHandlers) => {
     renderSummary(summaryText, meta, content);
     handlers.onUpdateItem(item.id, next);
   };
+  const collapse = () => endEdit({ save: true });
   const close = () => {
     const editor = field;
     collapse();
@@ -1942,12 +1947,12 @@ var createDeckPanelView = () => {
   const rowsById = /* @__PURE__ */ new Map();
   let editingRow = null;
   const renderHeader = () => {
-    const isEditing = editingRow !== null;
-    backButton.hidden = !isEditing;
-    title.hidden = isEditing;
-    clearButton.hidden = isEditing;
-    positionLabel.hidden = !isEditing;
-    if (isEditing) {
+    const isEditing2 = editingRow !== null;
+    backButton.hidden = !isEditing2;
+    title.hidden = isEditing2;
+    clearButton.hidden = isEditing2;
+    positionLabel.hidden = !isEditing2;
+    if (isEditing2) {
       const index = Array.prototype.indexOf.call(rows.children, editingRow);
       positionLabel.textContent = `${index + 1} of ${rows.children.length}`;
     }
@@ -1970,9 +1975,10 @@ var createDeckPanelView = () => {
     const id = editingRow?.getAttribute(ITEM_ID_ATTR);
     return id ? rowsById.get(id) : void 0;
   };
-  keepEditorFocus(backButton);
-  keepEditorFocus(modeButton);
-  keepEditorFocus(copyButton);
+  const isEditing = () => editingRow !== null;
+  keepEditorFocus(backButton, isEditing);
+  keepEditorFocus(modeButton, isEditing);
+  keepEditorFocus(copyButton, isEditing);
   backButton.addEventListener("click", (event) => {
     event.stopPropagation();
     editingItem()?.close();
