@@ -191,16 +191,20 @@ const firstLine = (text: string): string =>
     .find((line) => line && !/^`{3,}$/.test(line)) ?? "";
 
 export const summarizeDeckItem = (content: string): DeckItemSummary => {
-  const reference = readReference(content);
-  const location = { element: reference.element, component: reference.component };
-
   const before = readTextBlock(content, "BEFORE");
   const after = readTextBlock(content, "AFTER");
   if (before !== null && after !== null) {
-    return { kind: "text", parts: diffWords(before, after), ...location };
+    // The element line precedes BEFORE and AFTER, and the edited text can hold
+    // a fence the comment splitter would cut at, so read the whole payload.
+    const { element, component } = readReference(content);
+    return { kind: "text", parts: diffWords(before, after), element, component };
   }
 
   const { comment, body } = formatDeckItemPreview(content);
+  // The comment is free text and can name a tag of its own.
+  const reference = readReference(body);
+  const location = { element: reference.element, component: reference.component };
+
   if (comment) {
     return { kind: "comment", parts: [{ kind: "same", text: comment }], ...location };
   }
